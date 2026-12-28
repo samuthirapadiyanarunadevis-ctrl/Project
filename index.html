@@ -545,6 +545,34 @@
     .log-controls {row-gap:7px}
     .header-left .sub {overflow-wrap:anywhere}
     .led-dot {display:inline-block}
+    #tempPin[hidden],#mountSetting[hidden]{display:none}
+    #panelEnclosure,#faultLocationBox{--tone:#9eb3cc;--shade:#1b2333}
+    [data-level="warning"]#panelEnclosure,[data-level="warning"]#faultLocationBox{--tone:#ffcb49;--shade:#302815}
+    [data-level="critical"]#panelEnclosure,[data-level="critical"]#faultLocationBox{--tone:#ff6265;--shade:#301b24}
+    [data-level="normal"]#panelEnclosure,[data-level="normal"]#faultLocationBox{--tone:#49deb1;--shade:#102b2c}
+    #panelEnclosure .picked{outline:2px solid var(--tone);outline-offset:2px;box-shadow:0 0 12px var(--tone)}
+    #panelEnclosure.unlocated{border-color:var(--tone);box-shadow:inset 0 0 20px #000,0 0 9px var(--tone)}
+    #panelEnclosure [aria-disabled="true"]{cursor:default}
+    #panelEnclosure [aria-disabled="true"]:not(.picked):hover{outline:none}
+    #tempPin{position:absolute;z-index:4;background:var(--tone);color:#141824;pointer-events:none;display:grid;place-items:center;
+      border:2px solid #fff;border-radius:50%;width:24px;height:24px;transform:translate(-50%,-50%);font:bold 16px Arial;box-shadow:0 0 10px var(--tone)}
+    #tempPin:after{content:"";position:absolute;top:-5px;right:-5px;bottom:-5px;left:-5px;border:2px solid var(--tone);border-radius:50%;animation:ring 1.9s ease-out infinite}
+    @keyframes ring{from{transform:scale(.9);opacity:.85}to{transform:scale(1.55);opacity:0}}
+    @media(prefers-reduced-motion:reduce){#tempPin:after{animation:none}}
+    #faultLocationBox{border-color:var(--tone);background:var(--shade)}
+    #faultLocationBox .fault-loc-title,#exactComponentTemp{color:var(--tone)}
+    #faultLocationBox .fault-loc-title{font-weight:600;line-height:1.4;font-size:10px}
+    #zoneName{font-size:17px;line-height:1.25}
+    #panelZoneBadge.critical{color:#ffa4a6;background:#49232b}
+    #panelZoneBadge.warning{color:#ffda6c;background:#493717}
+    #panelZoneBadge.normal{color:#70e6bd;background:#153b33}
+    #mountSetting{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;color:#b7c9df;font-size:13px}
+    #zone{margin:0;font-size:13px;max-width:58%}
+    .pixel.aimed{outline:2px solid #fff;z-index:4;box-shadow:0 0 0 4px #0b142c85}
+    .pixel.chosen:not(.aimed){outline:1px dashed white}
+    .limitNote{display:flex;flex-wrap:wrap;justify-content:space-between;font-size:12px;margin-top:10px;gap:6px}
+    .limitNote span:first-child{color:#f8ca5f}.limitNote span:last-child{color:#ff949b}
+    @media(max-width:420px){#tempPin{width:18px;height:18px;font-size:13px}#zoneName{font-size:15px}.limitNote{font-size:11px}}
   </style>
 </head>
 <body>
@@ -577,10 +605,11 @@
     <div class="card">
       <div class="card-header">
         <h3><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v18H3z M3 9h18 M9 9v12 M15 9v12"/></svg> PANEL LAYOUT</h3>
-        <span class="badge" id="panelZoneBadge">Manual target</span>
+        <span class="badge" id="panelZoneBadge">Waiting</span>
       </div>
 
       <div class="panel-enclosure" id="panelEnclosure">
+        <div id="tempPin" aria-hidden="true" hidden>!</div>
         <div class="bus-top" id="zone-bus_top">
           <span class="bus-screw"></span><span class="bus-screw"></span><span class="bus-screw"></span>
           <span class="bus-screw"></span><span class="bus-screw"></span><span class="bus-screw"></span>
@@ -636,14 +665,17 @@
 
       </div>
 
-      <div class="fault-location-box" id="faultLocationBox">
+      <div class="fault-location-box" id="faultLocationBox" role="status">
         <div>
-          <div class="fault-loc-title"><label for="zone">GY-906 AIMING POINT</label></div>
-          <select id="zone" aria-label="Manual aiming point"><option value="">Unassigned</option></select>
+          <div class="fault-loc-title" id="heatState">OBJECT TEMPERATURE</div>
+          <div class="fault-loc-value" id="zoneName">Location unknown</div>
         </div>
         <div class="fault-loc-temp" id="exactComponentTemp">— °C</div>
       </div>
-      <p class="note">Select the part the sensor faces. This labels the reading only. The GY-906 cannot locate a fault automatically.</p>
+      <div class="limitNote"><span>Warning ≥ 45 °C</span><span>Critical ≥ 60 °C</span></div>
+      <div id="mountSetting"><label for="zone">Sensor position</label>
+        <select id="zone"><option value="">Unassigned</option></select></div>
+      <p class="note" id="mountNote"></p>
     </div>
 
     <!-- COLUMN 2: 32x24 THERMAL MAP -->
@@ -674,7 +706,7 @@
           <div class="fault-loc-value" id="pixelInspectorText">Hover or tap a cell</div>
         </div>
       </div>
-      <p class="note">One infrared reading drives all 768 display cells. The gradient illustrates the difference from ambient temperature.</p>
+      <p id="mapNote" class="note">One infrared reading drives all 768 display cells. The gradient illustrates the difference from ambient temperature.</p>
     </div>
 
     <!-- COLUMN 3: ENVIRONMENT, SENSORS & LEDS -->
@@ -753,7 +785,7 @@
             <tr>
               <th>Time</th>
               <th>Severity</th>
-              <th>Manual target</th>
+              <th>Alert source</th>
               <th>Object °C</th>
               <th>Count</th>
               <th>MQ Δ</th>
@@ -798,28 +830,102 @@ const map = $('thermalMap');
 let demo=false, pollId=0, controller, timer, latestTime=0, lastSample=0, lastKey='', activeFilter='ALL';
 let historyPoints=[], previewLog=[], stored=[], storageOK=true, pixels=[], selected=367;
 const zones = {main_breaker:'Main breaker',bus_top:'Copper busbar',mccb1:'MCCB 1',mccb2:'MCCB 2',mccb3:'MCCB 3',mccb4:'MCCB 4',mccb5:'MCCB 5',mccb6:'MCCB 6',earth_bar:'Earth bar',neutral_bar:'Neutral bar',bottom_terminals:'Terminal strip'};
-const target = () => zones[$('zone').value] || 'Unassigned';
-function selectZone(key) {
-  $('zone').value=key;
-  for(const id of Object.keys(zones)){
-    const el=$('zone-'+id);
-    el.classList.toggle('picked',key===id);
-    el.setAttribute('aria-pressed',String(key===id));
-  }
-  set('panelZoneBadge',key ? 'Manual · '+target() : 'Manual target');
+// The GY-906 firmware uses (15,11) for every virtual frame. Those coordinates
+// never locate a component. Live placement comes from the saved mounting point.
+const mountKey='panelwatch-project-8f470-gy906-mount';
+const validZone=k=>Object.prototype.hasOwnProperty.call(zones,k);
+let current=null, liveTarget='', mountSaved=true, focusIndex=367, followPoint=true;
+try{const key=localStorage.getItem(mountKey);if(validZone(key))liveTarget=key}catch{mountSaved=false}
+function thermalLevel(t){
+  return !number(t)?'unknown':t>=60?'critical':t>=45?'warning':'normal';
+}
+// Map the physical mounting label to the same relative position in both views.
+function positionFor(key){
+  if(!validZone(key))return null;
+  const panel=$('panelEnclosure'), area=panel.getBoundingClientRect();
+  const zone=$('zone-'+key);
+  const rect=(zone.querySelector('.mccb-unit')||zone).getBoundingClientRect();
+  if(!panel.clientWidth||!panel.clientHeight)return null;
+  const u=(rect.left+rect.width/2-area.left-panel.clientLeft)/panel.clientWidth;
+  const v=(rect.top+rect.height/2-area.top-panel.clientTop)/panel.clientHeight;
+  return {u,v,x:Math.min(31,Math.max(0,Math.floor(32*u))),y:Math.min(23,Math.max(0,Math.floor(24*v)))};
+}
+function selectZone(key){
+  if(demo)return;
+  liveTarget=validZone(key)?key:'';
+  try{localStorage.setItem(mountKey,liveTarget);mountSaved=true}catch{mountSaved=false}
+  followPoint=true;
+  renderPanel();
 }
 for(const [id,name] of Object.entries(zones)){
   $('zone').add(new Option(name,id));
   const el=$('zone-'+id);
-  el.tabIndex=0;
   el.setAttribute('role','button');
-  el.setAttribute('aria-label','Label sensor target as '+name);
-  el.title='Set manual label · '+name;
+  el.setAttribute('aria-label','Set fixed sensor position to '+name);
   el.onclick=()=>selectZone(id);
   el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();selectZone(id)}};
 }
 $('zone').onchange=()=>selectZone($('zone').value);
-selectZone('');
+function renderPanel(){
+  const obj=current?current.obj:null,level=thermalLevel(obj);
+  const key=demo?(current?current.demoZone:''):liveTarget;
+  const name=validZone(key)?zones[key]:'Location unknown';
+  const alarm=level==='critical'||level==='warning', point=positionFor(key);
+  const panel=$('panelEnclosure'), pin=$('tempPin');
+  $('zone').value=key;
+  $('mountSetting').hidden=demo;
+  $('zone').disabled=demo;
+  panel.dataset.level=level;
+  panel.classList.toggle('unlocated',alarm&&!point);
+  for(const [id,label] of Object.entries(zones)){
+    const el=$('zone-'+id);
+    el.tabIndex=demo?-1:0;
+    el.title=demo?'Simulated position':'Set fixed position · '+label;
+    el.setAttribute('aria-disabled',String(demo));
+    el.classList.toggle('picked',key===id);
+    el.setAttribute('aria-pressed',String(key===id));
+  }
+  pin.hidden=!(alarm&&point);
+  if(point){
+    pin.style.left=100*point.u+'%';pin.style.top=100*point.v+'%';
+  }
+  $('panelZoneBadge').className='badge '+level;
+  const names={unknown:current?'IR fault':'No reading',normal:'Normal',warning:'Warning',critical:'Critical'};
+  set('panelZoneBadge',names[level]);
+  set('heatState',(demo?'SIMULATED':point?'FIXED SENSOR':'GY-906')+' · '+(alarm?'TEMPERATURE '+level.toUpperCase():'OBJECT TEMPERATURE'));
+  set('zoneName',name);
+  set('exactComponentTemp',temp(obj));
+  $('faultLocationBox').dataset.level=level;
+  const help=demo?'Demo locations change automatically. The panel and map use simulated readings.':
+    !key?'Set the sensor position once. Without it, alerts apply to the panel as a whole.':
+    (mountSaved?'Position saved in this browser.':'Position available for this session only.')+' Update it if you move the sensor.';
+  set('mountNote',help);
+  set('mapNote',demo?'Simulated hotspot on the panel. The live GY-906 measures one area.':
+    key?'The gradient is centered on the saved sensor position. Only the object temperature is measured by the GY-906.':
+    'One infrared reading drives this estimated grid. Its center has no physical location.');
+  set('hotspotCoords',demo?'32 × 24 · Demo':'32 × 24 · Estimated');
+  if(!current)return;
+  const {data,air,reason}=current;
+  const bg=number(air)?air:data.sensorAmbient;
+  let values=frameFor(data,obj,air);
+  if(point&&number(obj)&&number(bg)){
+    values=gradient(obj,bg,point.x,point.y);
+  }
+  focusIndex=point?point.y*32+point.x:367;
+  if(followPoint)selected=focusIndex;
+  showMap(values,'MAP UNAVAILABLE',number(obj)?'Missing background temperature':reason);
+  if(values.length&&point)cells[focusIndex].classList.add('aimed');
+}
+function eventSource(d,obj,air,key){
+  const sources=[];
+  if(number(obj)&&obj>=45)sources.push(validZone(key)?zones[key]:'IR · unknown area');
+  if(number(air)&&air>=35)sources.push('Ambient');
+  if(yes(d.mqStatus)&&number(d.mqDifference)&&d.mqDifference>=100)sources.push('MQ2');
+  if(!number(obj))sources.push('GY-906 fault');
+  if(!number(air)||!number(d.humidity))sources.push('DHT11 fault');
+  if(!yes(d.mqStatus)||!number(d.mqRaw))sources.push('MQ2 unavailable');
+  return sources.join(' + ')||'Device alert';
+}
 const cells=Array.from({length:768},(_,i)=>{
   const el=document.createElement('div');el.className='pixel';el.dataset.index=i;map.appendChild(el);return el;
 });
@@ -834,13 +940,16 @@ function inspect(i){
   set('pixelInspectorText','X '+i%32+'  ·  Y '+Math.floor(i/32)+'   /   '+temp(pixels[i])+' estimated');
 }
 map.onpointermove=map.onpointerdown=e=>{
-  if(e.target.dataset.index!==undefined) inspect(Number(e.target.dataset.index));
+  if(e.target.dataset.index!==undefined){followPoint=false;inspect(Number(e.target.dataset.index))}
 };
+map.onpointerleave=()=>{followPoint=true;inspect(focusIndex)};
 map.onkeydown=e=>{
+  if(e.key==='Escape'){followPoint=true;inspect(focusIndex);return}
   const d={ArrowUp:-32,ArrowDown:32,ArrowLeft:-1,ArrowRight:1}[e.key];
-  if(d){e.preventDefault();if((d===1&&selected%32===31)||(d===-1&&selected%32===0))return;inspect(Math.min(767,Math.max(0,selected+d)))}
+  if(d){followPoint=false;e.preventDefault();if((d===1&&selected%32===31)||(d===-1&&selected%32===0))return;inspect(Math.min(767,Math.max(0,selected+d)))}
 };
 function showMap(frame,title,detail){
+  map.querySelectorAll('.chosen,.aimed').forEach(el=>el.classList.remove('chosen','aimed'));
   const old=pixels.length; pixels=frame;
   $('thermalOverlay').classList.toggle('hidden',!!frame.length);
   if(!frame.length){
@@ -850,8 +959,8 @@ function showMap(frame,title,detail){
   frame.forEach((v,i)=>{cells[i].style.backgroundColor=color(v)});
   inspect(selected);
 }
-function gradient(obj,ambient){
-  return Array.from({length:768},(_,i)=>ambient+(obj-ambient)*Math.exp(-((i%32-15)**2+(Math.floor(i/32)-11)**2)/60.5));
+function gradient(obj,ambient,x=15,y=11){
+  return Array.from({length:768},(_,i)=>ambient+(obj-ambient)*Math.exp(-((i%32-x)**2+(Math.floor(i/32)-y)**2)/60.5));
 }
 function frameFor(d,obj,ambient){
   if(!number(obj))return [];
@@ -917,7 +1026,7 @@ $('clearLogBtn').onclick=()=>{
 };
 $('exportLogBtn').onclick=()=>{
   const quote=v=>{let s=String(v==null?'':v);if(typeof v==='string'&&/^\s*[=+@-]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
-  const rows=[['Source','Time UTC','Severity','Manual target','Object C','Count','MQ delta','Ambient C'],...filtered().map(r=>[demo?'Demo':'ESP32',new Date(r.time).toISOString(),r.status,r.zone,r.object,r.count||1,r.mq,r.ambient])];
+  const rows=[['Source','Time UTC','Severity','Alert source','Object C','Count','MQ delta','Ambient C'],...filtered().map(r=>[demo?'Demo':'ESP32',new Date(r.time).toISOString(),r.status,r.zone,r.object,r.count||1,r.mq,r.ambient])];
   const blob=new Blob([rows.map(r=>r.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
   const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=(demo?'demo-':'')+'panel-events.csv';
   document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),2000);
@@ -957,7 +1066,7 @@ function renderTrends(){
   draw('thermalChart','obj','#ff9c4b');draw('ambientChart','air','#58baff');
   set('trendNote',historyPoints.length?(demo?'Demo':'Session')+' · '+historyPoints.length+' samples · Up to 60 shown':'Waiting for readings');
 }
-window.addEventListener('resize',renderTrends);
+window.addEventListener('resize',()=>{renderTrends();renderPanel()});
 function badge(status){
   set('statusText',status==='FAULT'?'SENSOR FAULT':status);
   $('statusBadge').className='status-badge '+(status==='FAULT'?'sensor-fault':status.toLowerCase());
@@ -979,7 +1088,7 @@ function unavailable(label,message){
   state(label,message,'error');badge('UNKNOWN');latestTime=0;lastKey='';
   for(const id of ['ambientTemp','humidity','objectTemp','bodyTemp','exactComponentTemp','mqRawBaseline','mqDiffPercent','mlxDiagnostic','wifiRSSI'])set(id,'—');
   set('sensorHealth','Unavailable');$('sensorHealth').className='badge warn';leds({});
-  showMap([],label,'No current temperature reading');
+  current=null;renderPanel();showMap([],label,'No current temperature reading');
 }
 function update(d,now=Date.now()){
   if(!d||typeof d!=='object'){set('lastUpdate','—');unavailable('No data','Waiting for ESP32 readings at /IndustrialSafety/live.');return}
@@ -994,7 +1103,9 @@ function update(d,now=Date.now()){
   const validIR=number(obj),validDHT=number(air)&&number(d.humidity),validMQ=yes(d.mqStatus)&&number(d.mqRaw);
   const faults=[!validIR?'GY-906':'',!validDHT?'DHT11':'',!validMQ?'MQ2':''].filter(Boolean);
   const risk=String(d.riskStatus||'').trim().toUpperCase();
-  const status=['WARNING','CRITICAL'].includes(risk)?risk:faults.length||/FAULT|ERROR/.test(risk)?'FAULT':risk==='NORMAL'?'NORMAL':'UNKNOWN';
+  const irLevel=thermalLevel(obj);
+  const status=risk==='CRITICAL'||irLevel==='critical'?'CRITICAL':risk==='WARNING'||irLevel==='warning'?'WARNING':
+    faults.length||/FAULT|ERROR/.test(risk)?'FAULT':risk==='NORMAL'?'NORMAL':'UNKNOWN';
   badge(status);
   state(demo?'DEMO':'Firebase live',demo?'Demo mode uses sample readings. Live monitoring is paused. Demo events stay separate.':'',demo?'':'good');
   set('sensorHealth',faults.length?'Check '+faults.join(', '):'All sensors OK');
@@ -1006,19 +1117,19 @@ function update(d,now=Date.now()){
   const reason=d.thermalFailReason===1?'Not detected':d.thermalFailReason===2?'Read error':'No reading';
   set('mlxDiagnostic',validIR?'OK':reason+' ('+fmt(d.mlxError,0)+')');
   set('wifiRSSI',fmt(d.wifiRSSI,0,' dBm'));leds(d);
-  showMap(frameFor(d,obj,air),'MAP UNAVAILABLE',validIR?'Missing background temperature':reason);
+  current={data:d,obj,air,reason,demoZone:demo?d.simulatedZone:''};renderPanel();
   if(time!==lastSample){
     if(time<lastSample)historyPoints=[];
     lastSample=time;historyPoints.push({time,obj,air});if(historyPoints.length>60)historyPoints.shift();
-    renderTrends();record(status,time,validIR?obj:null,number(air)?air:null,d.mqDifference,target());
+    renderTrends();record(status,time,validIR?obj:null,number(air)?air:null,d.mqDifference,eventSource(d,obj,air,demo?d.simulatedZone:liveTarget));
   }
 }
-let demoIndex=0, liveTarget='';
+let demoIndex=0;
 function sample(i,time){
   const obj=41+21*Math.sin(i/7)+1.8*Math.cos(i/2),air=28.5+1.3*Math.sin(i/8)+0.25*Math.cos(i/1.7);
   const status=obj>=60?'CRITICAL':obj>=45?'WARNING':'NORMAL';
   const raw=2000+Math.round(32+29*Math.cos(i/4));
-  return {timestamp:time,riskStatus:status,thermalStatus:true,objectTemperature:obj,sensorAmbient:air+0.9,
+  return {simulatedZone:'mccb'+(1+Math.floor(i/4)%6),timestamp:time,riskStatus:status,thermalStatus:true,objectTemperature:obj,sensorAmbient:air+0.9,
     ambientTemperature:air,dhtStatus:true,humidity:61+3*Math.sin(i/4),mqStatus:true,mqRaw:raw,
     mqBaseline:2000,mqDifference:raw-2000,mqPercent:raw/4095*100,thermalFailReason:0,mlxError:0,
     greenLED:status==='NORMAL',yellowLED:status==='WARNING',redLED:status==='CRITICAL',
@@ -1061,15 +1172,13 @@ function start(){
     for(let i=0;i<demoIndex;i++){
       const t=now-(demoIndex-i)*3000,d=sample(i,t);
       historyPoints.push({time:t,obj:d.objectTemperature,air:d.ambientTemperature});
-      record(d.riskStatus,t,d.objectTemperature,d.ambientTemperature,d.mqDifference,'Demo');
+      record(d.riskStatus,t,d.objectTemperature,d.ambientTemperature,d.mqDifference,eventSource(d,d.objectTemperature,d.ambientTemperature,d.simulatedZone));
     }
   }
   poll(pollId);
 }
 $('demo').onclick=()=>{
-  if(!demo) liveTarget=$('zone').value;
-  demo=!demo;
-  selectZone(demo?'':liveTarget);
+  demo=!demo;followPoint=true;
   start();
 };
 setInterval(()=>{
